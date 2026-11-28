@@ -1,0 +1,473 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>Time's Up – Ayuda Timing</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  html, body { width:100%; height:100%; background:#000; overflow:hidden; font-family:'Arial', sans-serif; }
+
+  /* ── CAMERA LAYER ── */
+  #camWrap {
+    position:fixed; inset:0;
+    display:flex; align-items:center; justify-content:center;
+  }
+  #cam { width:100%; height:100%; object-fit:cover; transform:scaleX(1); }
+  #overlay {
+    position:fixed; inset:0;
+    pointer-events:none;
+  }
+
+  /* ── HUD ── */
+  #hud {
+    position:fixed; bottom:0; left:0; right:0;
+    background:rgba(0,0,0,.72);
+    padding:12px 16px 20px;
+    display:flex; flex-direction:column; align-items:center; gap:6px;
+    z-index:20;
+  }
+  #countdown {
+    font-size:88px; font-weight:900; letter-spacing:2px;
+    color:#0f0; text-shadow:0 0 24px #0f08;
+    line-height:1;
+    transition: color .1s;
+  }
+  #countdown.warn  { color:#ff0; text-shadow:0 0 24px #ff08; }
+  #countdown.urgent{ color:#f44; text-shadow:0 0 32px #f448; }
+  #countdown.tap   { color:#fff; text-shadow:0 0 48px #fff8; font-size:72px; }
+  #status {
+    font-size:18px; color:#aaa; letter-spacing:1px;
+    text-transform:uppercase;
+  }
+  #barMeter {
+    width:90%; height:14px; background:#222; border-radius:7px; overflow:hidden;
+  }
+  #barFill { height:100%; width:0%; background:#0f0; border-radius:7px; transition:width .05s; }
+
+  /* ── ZONE CONTROLS (callibración) ── */
+  #zonePanel {
+    position:fixed; top:0; left:0; right:0;
+    background:rgba(0,0,0,.8);
+    padding:10px 14px;
+    z-index:30;
+    display:flex; flex-direction:column; gap:6px;
+  }
+  .zone-row { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+  .zone-row label { color:#ccc; font-size:13px; min-width:90px; }
+  .zone-row input[type=range] { flex:1; min-width:80px; }
+  .zone-row span { color:#0f0; font-size:13px; min-width:36px; text-align:right; }
+  .btn {
+    background:#1a1a2e; color:#eee; border:1px solid #444;
+    padding:7px 14px; border-radius:8px; font-size:14px; cursor:pointer;
+  }
+  .btn:active { background:#333; }
+  .btn.primary { background:#0a3; color:#fff; border-color:#0f0; }
+  .btn.red     { background:#a03; color:#fff; border-color:#f44; }
+
+  #togglePanel { position:fixed; top:4px; right:8px; z-index:40; font-size:22px; background:none; border:none; color:#fff; cursor:pointer; }
+
+  /* ── MANUAL TIMER ── */
+  #manualPanel {
+    position:fixed; left:0; right:0; top:50%; transform:translateY(-50%);
+    background:rgba(0,0,0,.88); padding:20px;
+    z-index:50; display:none;
+    flex-direction:column; align-items:center; gap:14px;
+    border:1px solid #333;
+  }
+  #manualPanel h2 { color:#fff; font-size:20px; }
+  #manualSec { font-size:48px; color:#0f0; font-weight:900; }
+  .row { display:flex; gap:12px; }
+
+  /* ── SCAN LINE debug ── */
+  #debugInfo { position:fixed; top:0; left:0; color:#0f07; font-size:11px; padding:4px; z-index:5; pointer-events:none; }
+</style>
+</head>
+<body>
+
+<!-- Camera -->
+<div id="camWrap"><video id="cam" autoplay muted playsinline></video></div>
+<canvas id="overlay"></canvas>
+
+<!-- Debug -->
+<div id="debugInfo" id="debugInfo"></div>
+
+<!-- Settings panel -->
+<div id="zonePanel">
+  <div class="zone-row">
+    <label>Zona Y inicio</label>
+    <input type="range" id="slYtop" min="0" max="100" value="10">
+    <span id="lblYtop">10%</span>
+  </div>
+  <div class="zone-row">
+    <label>Zona Y fin</label>
+    <input type="range" id="slYbot" min="0" max="100" value="90">
+    <span id="lblYbot">90%</span>
+  </div>
+  <div class="zone-row">
+    <label>Zona X</label>
+    <input type="range" id="slX" min="0" max="100" value="50">
+    <span id="lblX">50%</span>
+    <label style="min-width:50px">Ancho</label>
+    <input type="range" id="slXw" min="1" max="40" value="10">
+    <span id="lblXw">10%</span>
+  </div>
+  <div class="zone-row">
+    <label>Umbral color</label>
+    <input type="range" id="slThresh" min="30" max="220" value="80">
+    <span id="lblThresh">80</span>
+    <label style="min-width:60px">Duración</label>
+    <input type="range" id="slDur" min="1" max="8" step="0.5" value="3">
+    <span id="lblDur">3s</span>
+  </div>
+  <div class="zone-row" style="justify-content:center; gap:8px;">
+    <button class="btn primary" onclick="startDetect()">▶ Iniciar</button>
+    <button class="btn" onclick="pauseDetect()">⏸ Pausar</button>
+    <button class="btn" onclick="showManual()">⏱ Manual</button>
+    <button class="btn red" onclick="resetAll()">↺ Reset</button>
+  </div>
+</div>
+
+<button id="togglePanel" onclick="togglePanel()">⚙</button>
+
+<!-- HUD -->
+<div id="hud">
+  <div id="countdown">--.-</div>
+  <div id="status">Esperando barra…</div>
+  <div id="barMeter"><div id="barFill"></div></div>
+</div>
+
+<!-- Manual timer panel -->
+<div id="manualPanel">
+  <h2>⏱ Temporizador Manual</h2>
+  <div id="manualSec">3.0</div>
+  <div class="row">
+    <button class="btn" onclick="adjustManual(-0.5)">-0.5</button>
+    <button class="btn" onclick="adjustManual(-0.1)">-0.1</button>
+    <button class="btn" onclick="adjustManual(+0.1)">+0.1</button>
+    <button class="btn" onclick="adjustManual(+0.5)">+0.5</button>
+  </div>
+  <div class="row">
+    <button class="btn primary" onclick="startManual()">▶ Iniciar</button>
+    <button class="btn red" onclick="closeManual()">✕ Cerrar</button>
+  </div>
+</div>
+
+<script>
+// ── STATE ──
+const cam       = document.getElementById('cam');
+const overlay   = document.getElementById('overlay');
+const ctx       = overlay.getContext('2d');
+const cdEl      = document.getElementById('countdown');
+const statusEl  = document.getElementById('status');
+const barFill   = document.getElementById('barFill');
+const dbgEl     = document.getElementById('debugInfo');
+
+let running     = false;
+let raf         = null;
+let offscreen   = null;
+let offCtx      = null;
+
+// detection state
+let positions   = [];   // [{t, pct}] bar leading edge as % from top
+let blindStart  = null; // time when bar disappeared
+let blindStartPct = null;
+let velocity    = 0;    // %/ms downward
+let lastDetected= 0;
+const LOST_TIMEOUT = 400; // ms without detection → consider blind
+
+// settings
+function getSl(id){ return parseFloat(document.getElementById(id).value); }
+function getZone(){
+  const W = overlay.width, H = overlay.height;
+  const yTop  = getSl('slYtop') / 100;
+  const yBot  = getSl('slYbot') / 100;
+  const xC    = getSl('slX')    / 100;
+  const xW    = getSl('slXw')   / 100 / 2;
+  return {
+    x : Math.round((xC - xW) * W),
+    y : Math.round(yTop * H),
+    w : Math.max(4, Math.round(xW * 2 * W)),
+    h : Math.max(4, Math.round((yBot - yTop) * H))
+  };
+}
+function getDur(){ return getSl('slDur') * 1000; } // ms
+
+// ── CAMERA ──
+async function startCamera(){
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video:{ facingMode:{ideal:'environment'}, width:{ideal:1280}, height:{ideal:720} },
+      audio:false
+    });
+    cam.srcObject = stream;
+    await new Promise(r => cam.onloadedmetadata = r);
+    cam.play();
+    resizeOverlay();
+    statusEl.textContent = 'Cámara OK — ajusta zona y pulsa Iniciar';
+  } catch(e){
+    statusEl.textContent = '❌ Sin cámara: ' + e.message;
+  }
+}
+
+function resizeOverlay(){
+  overlay.width  = window.innerWidth;
+  overlay.height = window.innerHeight;
+}
+window.addEventListener('resize', resizeOverlay);
+
+// ── SLIDER LABELS ──
+function bindSliders(){
+  const map = {
+    slYtop:'lblYtop', slYbot:'lblYbot',
+    slX:'lblX', slXw:'lblXw',
+    slThresh:'lblThresh'
+  };
+  for(const [sl, lb] of Object.entries(map)){
+    const el = document.getElementById(sl);
+    const lbEl= document.getElementById(lb);
+    el.addEventListener('input', ()=>{
+      lbEl.textContent = el.value + (sl==='slThresh'?'':'%');
+    });
+  }
+  const durEl = document.getElementById('slDur');
+  durEl.addEventListener('input', ()=>{
+    document.getElementById('lblDur').textContent = durEl.value + 's';
+  });
+}
+
+// ── DETECTION LOOP ──
+function startDetect(){
+  if(running) return;
+  running = true;
+  positions = [];
+  blindStart = null;
+  velocity   = 0;
+  lastDetected = performance.now();
+  loop();
+}
+
+function pauseDetect(){
+  running = false;
+  if(raf) cancelAnimationFrame(raf);
+  raf = null;
+  statusEl.textContent = 'Pausado';
+}
+
+function resetAll(){
+  pauseDetect();
+  positions = [];
+  blindStart = null;
+  velocity = 0;
+  cdEl.textContent = '--.-';
+  cdEl.className = '';
+  statusEl.textContent = 'Esperando barra…';
+  barFill.style.width = '0%';
+}
+
+function loop(){
+  if(!running){ return; }
+  raf = requestAnimationFrame(loop);
+  processFrame();
+}
+
+function processFrame(){
+  const W = overlay.width, H = overlay.height;
+  if(!W || !H) return;
+
+  // resize offscreen if needed
+  if(!offscreen || offscreen.width !== W || offscreen.height !== H){
+    offscreen = new OffscreenCanvas(W, H);
+    offCtx    = offscreen.getContext('2d');
+  }
+
+  // draw camera frame
+  offCtx.drawImage(cam, 0, 0, W, H);
+
+  const zone = getZone();
+  const thresh = getSl('slThresh');
+  const imgData = offCtx.getImageData(zone.x, zone.y, zone.w, zone.h);
+  const data = imgData.data;
+
+  // Find topmost bright row in zone (the leading edge of the bar)
+  let detectedRow = -1;
+  for(let row = 0; row < zone.h; row++){
+    let brightCnt = 0;
+    for(let col = 0; col < zone.w; col++){
+      const i = (row * zone.w + col) * 4;
+      const r = data[i], g = data[i+1], b = data[i+2];
+      // "bright" = high luminance OR strong color (bar is usually vivid)
+      const lum = 0.299*r + 0.587*g + 0.114*b;
+      const sat = Math.max(r,g,b) - Math.min(r,g,b);
+      if(lum > thresh || sat > thresh) brightCnt++;
+    }
+    if(brightCnt >= Math.max(1, zone.w * 0.3)){
+      detectedRow = row;
+      break;
+    }
+  }
+
+  const now = performance.now();
+  // draw overlay
+  ctx.clearRect(0, 0, W, H);
+  drawZoneBox(zone, detectedRow >= 0);
+
+  if(detectedRow >= 0){
+    // bar visible
+    blindStart = null;
+    const pct = detectedRow / zone.h * 100; // 0=top of zone, 100=bottom
+    lastDetected = now;
+
+    positions.push({ t: now, pct });
+    if(positions.length > 20) positions.shift();
+
+    // compute velocity (px/%  per ms)
+    if(positions.length >= 3){
+      const oldest = positions[0];
+      const newest = positions[positions.length-1];
+      const dt = newest.t - oldest.t;
+      if(dt > 50){
+        velocity = (newest.pct - oldest.pct) / dt; // %/ms
+      }
+    }
+
+    // time to reach 100%
+    if(velocity > 0.001){
+      const timeLeft = (100 - pct) / velocity; // ms
+      renderCountdown(timeLeft, false);
+    } else {
+      statusEl.textContent = '🔍 Calculando velocidad…';
+      cdEl.textContent = '--.-';
+    }
+    dbgEl.textContent = `row:${detectedRow} pct:${pct.toFixed(1)} v:${(velocity*1000).toFixed(2)}%/s`;
+
+  } else {
+    // bar NOT visible
+    const timeSinceDetect = now - lastDetected;
+
+    if(timeSinceDetect < LOST_TIMEOUT){
+      // just lost it, keep last reading briefly
+    } else if(velocity > 0.001 && blindStart === null){
+      // just entered blind phase
+      blindStart = lastDetected + LOST_TIMEOUT;
+      blindStartPct = positions.length ? positions[positions.length-1].pct : 0;
+      statusEl.textContent = '🙈 Fase ciega — proyectando…';
+    }
+
+    if(blindStart !== null && velocity > 0.001){
+      const elapsed = now - blindStart;
+      const projectedPct = blindStartPct + velocity * elapsed;
+      const timeLeft = (100 - projectedPct) / velocity;
+      if(timeLeft > 0){
+        renderCountdown(timeLeft, true);
+      } else {
+        // should have hit target
+        cdEl.textContent = '¡YA!';
+        cdEl.className = 'tap';
+        statusEl.textContent = '🎯 ¡TOCA AHORA!';
+      }
+    } else if(velocity < 0.001) {
+      cdEl.textContent = '--.-';
+      cdEl.className = '';
+      statusEl.textContent = 'Esperando barra…';
+    }
+    dbgEl.textContent = `SIN BARRA | v:${(velocity*1000).toFixed(2)}%/s`;
+  }
+}
+
+function renderCountdown(ms, blind){
+  const sec = ms / 1000;
+  const fill = Math.max(0, Math.min(100, (1 - sec / (getDur()/1000)) * 100));
+  barFill.style.width = fill + '%';
+
+  if(sec > 1.5){
+    cdEl.className = '';
+    barFill.style.background = '#0f0';
+    statusEl.textContent = blind ? '🙈 Proyectando (fase ciega)' : '🔍 Detectando barra…';
+  } else if(sec > 0.5){
+    cdEl.className = 'warn';
+    barFill.style.background = '#ff0';
+    statusEl.textContent = '⚠️ ¡Prepárate!';
+  } else {
+    cdEl.className = 'urgent';
+    barFill.style.background = '#f44';
+    statusEl.textContent = '🚨 ¡AHORA!';
+  }
+
+  if(ms < 50){
+    cdEl.textContent = '¡YA!';
+    cdEl.className = 'tap';
+  } else if(ms < 1000){
+    cdEl.textContent = ms.toFixed(0) + 'ms';
+  } else {
+    cdEl.textContent = sec.toFixed(2) + 's';
+  }
+}
+
+function drawZoneBox(zone, detected){
+  ctx.strokeStyle = detected ? '#0f0' : '#f808';
+  ctx.lineWidth   = detected ? 3 : 2;
+  ctx.setLineDash(detected ? [] : [6,4]);
+  ctx.strokeRect(zone.x, zone.y, zone.w, zone.h);
+  ctx.setLineDash([]);
+
+  // label
+  ctx.fillStyle = detected ? '#0f0' : '#f88';
+  ctx.font = 'bold 12px monospace';
+  ctx.fillText(detected ? '✓ BARRA' : '✗ sin barra', zone.x + 4, zone.y + 14);
+}
+
+// ── PANEL TOGGLE ──
+let panelVisible = true;
+function togglePanel(){
+  panelVisible = !panelVisible;
+  document.getElementById('zonePanel').style.display = panelVisible ? 'flex' : 'none';
+}
+
+// ── MANUAL TIMER ──
+let manualSec = 3.0;
+let manualRaf = null;
+let manualEnd = null;
+
+function showManual(){
+  document.getElementById('manualPanel').style.display = 'flex';
+  updateManualDisplay();
+}
+function closeManual(){
+  document.getElementById('manualPanel').style.display = 'none';
+  if(manualRaf){ cancelAnimationFrame(manualRaf); manualRaf = null; }
+}
+function adjustManual(d){
+  manualSec = Math.max(0.5, +(manualSec + d).toFixed(1));
+  updateManualDisplay();
+}
+function updateManualDisplay(){
+  document.getElementById('manualSec').textContent = manualSec.toFixed(1);
+}
+function startManual(){
+  closeManual();
+  pauseDetect();
+  manualEnd = performance.now() + manualSec * 1000;
+  function tick(){
+    const left = manualEnd - performance.now();
+    if(left <= 0){
+      cdEl.textContent = '¡YA!';
+      cdEl.className = 'tap';
+      statusEl.textContent = '🎯 ¡TOCA AHORA!';
+      barFill.style.width = '100%';
+      barFill.style.background = '#f44';
+      manualRaf = null;
+    } else {
+      renderCountdown(left, false);
+      manualRaf = requestAnimationFrame(tick);
+    }
+  }
+  tick();
+}
+
+// ── BOOT ──
+bindSliders();
+startCamera();
+</script>
+</body>
+</html>
